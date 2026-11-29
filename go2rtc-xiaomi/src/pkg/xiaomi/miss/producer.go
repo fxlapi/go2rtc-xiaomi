@@ -39,6 +39,8 @@ type Mux struct {
 	lensChannel  uint8
 
 	readOnce    sync.Once
+	created     time.Time
+	lastMedia   time.Time
 	speakerOnce sync.Once
 	speakerErr  error
 }
@@ -82,9 +84,10 @@ func Dial(rawURL string) (core.Producer, error) {
 
 func NewMux(client *Client) *Mux {
 	return &Mux{
-		client: client,
-		done:   make(chan struct{}),
-		prods:  make(map[*Producer]struct{}),
+		client:  client,
+		done:    make(chan struct{}),
+		prods:   make(map[*Producer]struct{}),
+		created: time.Now(),
 	}
 }
 
@@ -356,7 +359,53 @@ func (m *Mux) ensureReader() {
 		m.reading = true
 		m.mu.Unlock()
 		go m.readLoop()
+		go m.watchdog()
 	})
+}
+
+// watchdog tears down a half-open session that stops carrying media packets,
+// so the streams layer reconnects instead of hanging on the wake-up screen.
+func (m *Mux) watchdog() {
+	const (
+		probeGrace = 30 * time.Second
+		staleAfter = 20 * time.Second
+	)
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+
+	for {
+		select {
+		case <-m.done:
+			return
+		case <-t.C:
+			m.mu.Lock()
+			if m.closed {
+				m.mu.Unlock()
+				return
+			}
+			idle := len(m.prods) == 0 && m.probing[0] == nil && m.probing[1] == nil
+			last := m.lastMedia
+			created := m.created
+			m.mu.Unlock()
+
+			if idle {
+				continue
+			}
+
+			now := time.Now()
+			if last.IsZero() {
+				if now.Sub(created) > probeGrace {
+					_ = m.closeWith(errors.New("xiaomi: watchdog: no media within probe grace"), false)
+					return
+				}
+				continue
+			}
+			if now.Sub(last) > staleAfter {
+				_ = m.closeWith(fmt.Errorf("xiaomi: watchdog: media stalled for %s", staleAfter), false)
+				return
+			}
+		}
+	}
 }
 
 func (m *Mux) readLoop() {
@@ -390,6 +439,7 @@ func (m *Mux) dispatch(pkt *Packet) {
 		m.mu.Unlock()
 		return
 	}
+	m.lastMedia = time.Now()
 
 	if isVideo {
 		ch, ok := m.resolveVideoChannelLocked(pkt)
