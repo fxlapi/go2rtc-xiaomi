@@ -24,6 +24,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/xiaomi"
 	"github.com/AlexxIT/go2rtc/pkg/xiaomi/crypto"
+	"github.com/AlexxIT/go2rtc/pkg/xiaomi/miio"
 	"github.com/AlexxIT/go2rtc/pkg/xiaomi/miss"
 	"github.com/rs/zerolog"
 )
@@ -594,7 +595,108 @@ func apiCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.Error(w, "no Xiaomi camera is playing on this stream", http.StatusConflict)
+	// Fallback: legacy/TUTK cameras have no MISS command channel. Drive the
+	// motor over the local miIO UDP channel (set_motor) using the device token
+	// cached by the HA xiaomi_miot integration.
+	if err := miioFallback(w, stream, query.Get("data")); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+	}
+}
+
+// miioCacheEntry caches resolved miIO device token per camera.
+type miioCacheEntry struct {
+	token []byte
+	at    time.Time
+}
+
+var miioCache = map[string]*miioCacheEntry{}
+var miioCacheMu sync.Mutex
+
+func miioFallback(w http.ResponseWriter, stream *streams.Stream, data string) error {
+	var params map[string]any
+	if data != "" {
+		if err := json.Unmarshal([]byte(data), &params); err != nil {
+			return fmt.Errorf("miio: bad payload: %w", err)
+		}
+	}
+
+	var src string
+	if sources := stream.Sources(); len(sources) > 0 {
+		src = sources[0]
+	}
+	u, err := url.Parse(src)
+	if err != nil {
+		return err
+	}
+	did := u.Query().Get("did")
+	user := u.User.Username()
+	region, _ := u.User.Password()
+
+	// The storage cache's localip can be stale; the source URL host is the
+	// address go2rtc actually dials, so it wins.
+	ip := u.Hostname()
+	token, err := lookupMiIO(user, region, did)
+	if err != nil {
+		return err
+	}
+
+	res, err := miio.New(ip, token).Call("set_motor", params)
+	if err != nil {
+		return err
+	}
+	api.ResponseJSON(w, map[string]any{"result": res})
+	return nil
+}
+
+// lookupMiIO resolves a camera's miIO token from the HA xiaomi_miot storage
+// cache, with a short in-memory cache.
+func lookupMiIO(user, region, did string) ([]byte, error) {
+	if did == "" {
+		return nil, errors.New("miio: missing did")
+	}
+	key := user + ":" + region + ":" + did
+
+	miioCacheMu.Lock()
+	if e := miioCache[key]; e != nil && time.Since(e.at) < 5*time.Minute {
+		miioCacheMu.Unlock()
+		return e.token, nil
+	}
+	miioCacheMu.Unlock()
+
+	f := filepath.Join(filepath.Dir(app.ConfigPath), ".storage", "xiaomi_miot",
+		fmt.Sprintf("devices-%s-%s.json", user, region))
+	raw, err := os.ReadFile(f)
+	if err != nil {
+		return nil, fmt.Errorf("miio: read device cache: %w", err)
+	}
+
+	var v struct {
+		Data struct {
+			Devices []struct {
+				Did   string `json:"did"`
+				Model string `json:"model"`
+				Token string `json:"token"`
+			} `json:"devices"`
+		} `json:"data"`
+	}
+	if err = json.Unmarshal(raw, &v); err != nil {
+		return nil, fmt.Errorf("miio: parse device cache: %w", err)
+	}
+
+	for _, d := range v.Data.Devices {
+		if d.Did != did {
+			continue
+		}
+		token, err := hex.DecodeString(d.Token)
+		if err != nil || len(token) != 16 {
+			return nil, errors.New("miio: bad device token")
+		}
+		miioCacheMu.Lock()
+		miioCache[key] = &miioCacheEntry{token: token, at: time.Now()}
+		miioCacheMu.Unlock()
+		return token, nil
+	}
+	return nil, fmt.Errorf("miio: device %s not found", did)
 }
 
 func apiDeviceList(w http.ResponseWriter, r *http.Request) {

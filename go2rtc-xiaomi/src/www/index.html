@@ -383,7 +383,10 @@ function recSave(name, chunks, mime) {
 /* ─────────── 云台控制（经 go2rtc /api/xiaomi/command 下发 MISS 0x112） ─────────── */
 const PTZ_HOLD = {};
 const PTZ_OP = { up: 3, down: 4, left: 1, right: 2 };
-const PTZ_PTZ_MODELS = new Set(["chuangmi.camera.061a01", "chuangmi.camera.ipc009"]);
+const PTZ_PTZ_MODELS = new Set([
+  "chuangmi.camera.061a01", "chuangmi.camera.ipc009",
+  "chuangmi.camera.069a01", "chuangmi.camera.ipc013", "chuangmi.camera.ipc020",
+]);
 function isPtzCam(name) {
   const m = Live.META[name];
   if (!m) return false;
