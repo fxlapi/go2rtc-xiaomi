@@ -72,7 +72,7 @@ func (c *Client) Call(method string, params any) (map[string]any, error) {
 		return nil, err
 	}
 	pad := 16 - len(payload)%16
-	padded := make([]byte, len(payload), len(payload)+pad)
+	padded := make([]byte, len(payload)+pad)
 	copy(padded, payload)
 	for i := len(payload); i < len(padded); i++ {
 		padded[i] = byte(pad)
@@ -108,8 +108,21 @@ func (c *Client) Call(method string, params any) (map[string]any, error) {
 		return nil, errors.New("miio: short reply")
 	}
 
-	dec := make([]byte, m-32)
-	cipher.NewCBCDecrypter(block, iv[:]).CryptBlocks(dec, resp[32:m])
+	// Honor the header length and trim to a full AES block multiple; UDP may
+	// deliver a trailing/stray fragment that would otherwise break CBC.
+	total := int(binary.BigEndian.Uint16(resp[2:4]))
+	if total < 32 || total > m {
+		total = m
+	}
+	ct := resp[32:total]
+	if n := len(ct) / 16 * 16; n < 16 {
+		return nil, errors.New("miio: short cipher reply")
+	} else {
+		ct = ct[:n]
+	}
+
+	dec := make([]byte, len(ct))
+	cipher.NewCBCDecrypter(block, iv[:]).CryptBlocks(dec, ct)
 	if padN := int(dec[len(dec)-1]); padN > 0 && padN <= 16 {
 		dec = dec[:len(dec)-padN]
 	}
