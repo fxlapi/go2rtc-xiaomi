@@ -421,6 +421,30 @@ function refreshPtz(tile, name) {
   if (!show) tile.querySelector(".pad").classList.remove("on");
 }
 
+/* 解析每路流的型号/镜头通道：优先 /api/config 里的配置源地址，
+ * 空闲流没有 producer；正在播放的流 model 出现在 producer.user_agent。 */
+let CFG_CACHE = null;
+async function cfgStreamsCached() {
+  if (!CFG_CACHE) CFG_CACHE = await configStreams();
+  return CFG_CACHE;
+}
+async function refreshMeta(d) {
+  let cfg = {};
+  try { cfg = await cfgStreamsCached(); } catch (e) {}
+  for (const n of Live.CAMS) {
+    const url = (cfg[n]?.urls?.[0]) || (d?.[n]?.producers?.[0]?.url) || "";
+    const q = new URL(url, location.href).searchParams;
+    let model = q.get("model") || "";
+    const channel = q.get("channel") || "";
+    if (!model) {
+      const ua = d?.[n]?.producers?.[0]?.user_agent || "";
+      const mu = ua.match(/\(([^)]+)\)/);
+      if (mu) model = mu[1];
+    }
+    Live.META[n] = { model, channel };
+  }
+}
+
 /* ─────────── 页面切换 ─────────── */
 const pageInit = {};
 $$("nav button").forEach((b) => {
@@ -456,11 +480,7 @@ pageInit.live = async () => {
   try {
     const d = await jget(API + "/streams");
     Live.CAMS = Object.keys(d);
-    for (const n of Live.CAMS) {
-      const url = (d[n]?.producers?.[0]?.url) || "";
-      const q = new URL(url, location.href).searchParams;
-      Live.META[n] = { model: q.get("model") || "", channel: q.get("channel") || "" };
-    }
+    await refreshMeta(d);
     renderChips(); renderGrid();
     for (const n of Live.CAMS) if (Live.SEL.has(n)) play(n);
   } catch (e) { toast("读取摄像头列表失败：" + e.message, true); }
@@ -1192,6 +1212,7 @@ async function miAddStream(btn, box) {
       }
       ok.disabled = true;
       await api(`${API}/streams?name=${encodeURIComponent(name)}&src=${encodeURIComponent(src)}`, { method: "PUT" });
+      CFG_CACHE = null;
       saveName(name, ch === "" ? (cloudName || "") : `${cloudName || ""} 镜头${Number(ch) + 1}`);
       toast("已添加 " + camName(name));
       wrap.outerHTML = '<span class="badge">已添加</span>';
@@ -1214,6 +1235,7 @@ async function miDelStream(btn) {
   if (!confirm(`确定删除「${camName(name)}」吗？会从配置文件中移除。`)) return;
   try {
     await api(API + "/streams?src=" + encodeURIComponent(name), { method: "DELETE" });
+    CFG_CACHE = null;
     toast("已删除 " + camName(name));
     Live.SEL.delete(name); saveSet(SEL_KEY, Live.SEL); stop(name);
     refreshLiveCams();
@@ -1225,11 +1247,7 @@ async function refreshLiveCams() {
   try {
     const d = await jget(API + "/streams");
     Live.CAMS = Object.keys(d);
-    for (const n of Live.CAMS) {
-      const url = (d[n]?.producers?.[0]?.url) || "";
-      const q = new URL(url, location.href).searchParams;
-      Live.META[n] = { model: q.get("model") || "", channel: q.get("channel") || "" };
-    }
+    await refreshMeta(d);
     renderChips(); renderGrid();
   } catch (e) {}
 }
@@ -1365,6 +1383,7 @@ async function saveConfig() {
   const body = $("#cfgText").value;
   try {
     await api(API + "/config", { method: "POST", body, headers: { "Content-Type": "application/yaml" } });
+    CFG_CACHE = null;
     return true;
   } catch (e) { toast("保存失败：" + e.message, true); return false; }
 }
