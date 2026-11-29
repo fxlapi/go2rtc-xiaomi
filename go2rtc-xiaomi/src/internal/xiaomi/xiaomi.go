@@ -631,6 +631,14 @@ func miioFallback(w http.ResponseWriter, stream *streams.Stream, data string) er
 	did := u.Query().Get("did")
 	user := u.User.Username()
 	region, _ := u.User.Password()
+	model := u.Query().Get("model")
+
+	// The local miIO UDP fallback exists only for legacy/TUTK cameras that
+	// have no MISS command channel. Newer miss cameras should drive their
+	// motor over the active stream; otherwise report the idle state fast.
+	if !xiaomi.IsLegacy(model) {
+		return errors.New("no active MISS connection")
+	}
 
 	// The storage cache's localip can be stale; the source URL host is the
 	// address go2rtc actually dials, so it wins.
