@@ -27,7 +27,7 @@ func New(ip string, token []byte) *Client {
 }
 
 // Call sends a method with params and returns the device's "result" object.
-func (c *Client) Call(method string, params any) (map[string]any, error) {
+func (c *Client) Call(method string, params any) (any, error) {
 	if len(c.token) != 16 {
 		return nil, errors.New("miio: invalid token length")
 	}
@@ -128,7 +128,7 @@ func (c *Client) Call(method string, params any) (map[string]any, error) {
 	}
 
 	var v struct {
-		Result map[string]any `json:"result"`
+		Result any `json:"result"`
 		Error  *struct {
 			Code    int    `json:"code"`
 			Message string `json:"message"`
