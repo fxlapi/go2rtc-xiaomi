@@ -61,6 +61,18 @@ main{max-width:1500px;margin:0 auto;padding:16px 18px 40px}
 .tile .tools button{background:rgba(0,0,0,.55);color:#fff;border-radius:6px;width:28px;height:28px;font-size:14px;line-height:1}
 .tile .tools button.mode{width:auto;padding:0 8px;font-size:11.5px;font-weight:600}
 .tile .tools button:hover{background:rgba(0,0,0,.85)}
+.tile .tools button.rec{width:auto;padding:0 8px;font-size:12px;font-weight:700}
+.tile .tools button.rec.rec-on{background:var(--err);animation:recblink 1.2s infinite}
+.tile .tools button.rec .el{margin-left:5px;font-size:11px;font-weight:600}
+@keyframes recblink{50%{opacity:.6}}
+.tile .tools button.ptz-on{background:var(--acc)}
+.tile .pad{position:absolute;right:8px;top:44px;display:none;grid-template-columns:repeat(3,30px);grid-template-rows:repeat(3,30px);gap:4px;
+  background:rgba(0,0,0,.62);border-radius:10px;padding:6px;z-index:5}
+.tile .pad.on{display:grid}
+.tile .pad button{background:rgba(255,255,255,.14);color:#fff;border:none;border-radius:6px;font-size:14px;line-height:1;cursor:pointer}
+.tile .pad button:active,.tile .pad button.active{background:var(--acc)}
+.tile .pad .up{grid-area:1/2}.tile .pad .left{grid-area:2/1}.tile .pad .right{grid-area:2/3}
+.tile .pad .down{grid-area:3/2}.tile .pad .ctr{grid-area:2/2;visibility:hidden}
 .tile .err{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
   color:var(--warn);font-size:13px;text-align:center;padding:12px;background:rgba(0,0,0,.7)}
 .empty{color:var(--dim);font-size:14px;padding:40px;text-align:center}
@@ -291,6 +303,124 @@ async function api(path, opts) {
 }
 const jget = async (p) => (await api(p)).json();
 
+/* ─────────── 浏览器端录像（MediaRecorder，停止后自动下载） ─────────── */
+const REC = {};
+function recPickMime() {
+  /* 优先 MP4（H.264/AAC）：新版 Chrome/Edge 与 Safari 支持；
+     浏览器没有 H.264 编码器时回退 WebM（VP9/VP8+Opus）。 */
+  const cands = [
+    "video/mp4;codecs=avc1.640029,mp4a.40.2",
+    "video/mp4;codecs=avc1.42001f,mp4a.40.2",
+    "video/mp4",
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+  ];
+  for (const m of cands) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (e) {} }
+  return "";
+}
+function recSource(video) {
+  if (video.srcObject && video.srcObject.getVideoTracks().length) return video.srcObject;
+  if (typeof video.captureStream === "function") return video.captureStream(25);
+  return video.srcObject || null;
+}
+function recFmt(ms) {
+  const sec = Math.floor(ms / 1000);
+  return String(Math.floor(sec / 60)).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
+}
+function startRec(name, tile) {
+  const video = tile.querySelector("video");
+  const stream = recSource(video);
+  if (!stream || !stream.getVideoTracks().length) { toast("当前还没有可录制的画面，请先出画", true); return; }
+  if (typeof MediaRecorder === "undefined") { toast("当前浏览器不支持录像", true); return; }
+  const mime = recPickMime();
+  let rec;
+  try {
+    rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 2500000, audioBitsPerSecond: 96000 } : undefined);
+  } catch (e) { toast("录像启动失败：" + e.message, true); return; }
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  rec.onstop = () => recSave(name, chunks, mime);
+  const btn = tile.querySelector(".rec");
+  const el = document.createElement("span");
+  el.className = "el";
+  REC[name] = { rec, chunks, btn, el, startedAt: Date.now(), stream };
+  btn.classList.add("rec-on");
+  btn.textContent = "";
+  btn.appendChild(el);
+  REC[name].timer = setInterval(() => { el.textContent = recFmt(Date.now() - REC[name].startedAt); }, 500);
+  el.textContent = "00:00";
+  rec.start(250);
+  toast("开始录制「" + camName(name) + "」");
+}
+function stopRec(name) {
+  const r = REC[name];
+  if (!r) return;
+  clearInterval(r.timer);
+  try { r.rec.stop(); } catch (e) {}
+  r.btn.classList.remove("rec-on");
+  r.btn.textContent = "⏺";
+  delete REC[name];
+}
+function recSave(name, chunks, mime) {
+  if (!chunks.length) { toast("没有录到内容", true); return; }
+  const type = mime || chunks[0].type || "video/webm";
+  const ext = type.includes("mp4") ? "mp4" : "webm";
+  const blob = new Blob(chunks, { type });
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${camName(name)}_${stamp}.${ext}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast("已保存录像：" + a.download);
+}
+
+/* ─────────── 云台控制（经 go2rtc /api/xiaomi/command 下发 MISS 0x112） ─────────── */
+const PTZ_HOLD = {};
+const PTZ_OP = { up: 3, down: 4, left: 1, right: 2 };
+const PTZ_PTZ_MODELS = new Set(["chuangmi.camera.061a01", "chuangmi.camera.ipc009"]);
+function isPtzCam(name) {
+  const m = Live.META[name];
+  if (!m) return false;
+  if (PTZ_PTZ_MODELS.has(m.model)) return true;
+  // CW501D 双摄：球机镜头（channel 0）可转，枪机镜头（channel 1）固定
+  if (m.model === "isa.camera.cw501d") return m.channel !== "1";
+  return false;
+}
+async function ptzSend(name, dir) {
+  const op = PTZ_OP[dir];
+  if (!op) return;
+  try {
+    await api(API + "/xiaomi/command?src=" + encodeURIComponent(name) + "&cmd=0x112&data=" +
+      encodeURIComponent(JSON.stringify({ operation: op })), { method: "POST" });
+  } catch (e) {
+    toast("云台指令失败：" + e.message, true);
+  }
+}
+function ptzHoldStart(name, dir, btn) {
+  ptzSend(name, dir);
+  btn.classList.add("active");
+  ptzHoldEnd(name);
+  PTZ_HOLD[name] = { timer: setInterval(() => ptzSend(name, dir), 280), btn };
+}
+function ptzHoldEnd(name) {
+  const h = PTZ_HOLD[name];
+  if (!h) return;
+  clearInterval(h.timer);
+  h.btn.classList.remove("active");
+  delete PTZ_HOLD[name];
+}
+function refreshPtz(tile, name) {
+  const show = isPtzCam(name);
+  tile.querySelector(".ptz").style.display = show ? "" : "none";
+  if (!show) tile.querySelector(".pad").classList.remove("on");
+}
+
 /* ─────────── 页面切换 ─────────── */
 const pageInit = {};
 $$("nav button").forEach((b) => {
@@ -304,7 +434,7 @@ $$("nav button").forEach((b) => {
 /* ─────────── 画面页 ─────────── */
 const Live = {
   CAMS: [], SEL: loadSet(SEL_KEY), ORDER: loadArr(ORDER_KEY),
-  PLAYERS: {}, RETRIES: {}, MODE: loadMode(), RTC_FALLBACK: new Set(),
+  PLAYERS: {}, RETRIES: {}, MODE: loadMode(), RTC_FALLBACK: new Set(), META: {},
   orderedSel() {
     const out = this.ORDER.filter((n) => this.SEL.has(n));
     for (const n of this.SEL) if (!out.includes(n)) out.push(n);
@@ -326,6 +456,11 @@ pageInit.live = async () => {
   try {
     const d = await jget(API + "/streams");
     Live.CAMS = Object.keys(d);
+    for (const n of Live.CAMS) {
+      const url = (d[n]?.producers?.[0]?.url) || "";
+      const q = new URL(url, location.href).searchParams;
+      Live.META[n] = { model: q.get("model") || "", channel: q.get("channel") || "" };
+    }
     renderChips(); renderGrid();
     for (const n of Live.CAMS) if (Live.SEL.has(n)) play(n);
   } catch (e) { toast("读取摄像头列表失败：" + e.message, true); }
@@ -367,9 +502,18 @@ function renderGrid() {
         <video muted playsinline autoplay></video>
         <div class="lbl"></div>
         <div class="tools">
+          <button class="rec" title="录制 / 停止录像">⏺</button>
+          <button class="ptz" title="云台控制">🎯</button>
           <button class="mode" title="切换 WebRTC / MSE 播放方式">RTC</button>
           <button class="mute" title="静音 / 取消静音">🔇</button>
           <button class="close" title="停止播放">×</button>
+        </div>
+        <div class="pad">
+          <button class="up" data-dir="up" title="上">▲</button>
+          <button class="left" data-dir="left" title="左">◀</button>
+          <button class="ctr"></button>
+          <button class="right" data-dir="right" title="右">▶</button>
+          <button class="down" data-dir="down" title="下">▼</button>
         </div>`;
       wireTile(tile, n);
     }
@@ -377,6 +521,7 @@ function renderGrid() {
     const lbl = tile.querySelector(".lbl");
     if (lbl) lbl.textContent = camName(n);
     refreshModeBtn(n);
+    refreshPtz(tile, n);
     grid.appendChild(tile);
     const v = tile.querySelector("video");
     if (v && Live.PLAYERS[n]) v.play().catch(() => {});
@@ -416,10 +561,31 @@ function wireTile(tile, n) {
     e.target.textContent = v.muted ? "🔇" : "🔊";
   };
   tile.querySelector(".close").onclick = () => {
+    stopRec(n);
+    ptzHoldEnd(n);
     Live.SEL.delete(n); saveSet(SEL_KEY, Live.SEL);
     stop(n); renderChips(); renderGrid();
   };
   tile.querySelector(".mode").onclick = () => switchMode(n);
+  tile.querySelector(".rec").onclick = (e) => {
+    e.stopPropagation();
+    if (REC[n]) stopRec(n); else startRec(n, tile);
+  };
+  const ptzBtn = tile.querySelector(".ptz");
+  ptzBtn.onclick = (e) => {
+    e.stopPropagation();
+    const pad = tile.querySelector(".pad");
+    const on = pad.classList.toggle("on");
+    ptzBtn.classList.toggle("ptz-on", on);
+  };
+  $$(".pad button[data-dir]", tile).forEach((btn) => {
+    const dir = btn.dataset.dir;
+    btn.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      ptzHoldStart(n, dir, btn);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => btn.addEventListener(ev, () => ptzHoldEnd(n)));
+  });
 }
 
 /* 按钮文字跟随该流实际播放方式：优先当前 player 的 mode，无播放器时回退全局偏好 */
@@ -471,6 +637,7 @@ async function play(name) {
     Live.RTC_FALLBACK.add(name);
     showErr(msg);
     try { video.srcObject = null; } catch (e) {}
+    stopRec(name);
     destroyPlayer(player);
     delete Live.PLAYERS[name];
     play(name);
@@ -731,6 +898,7 @@ function destroyPlayer(p) {
 }
 
 function stop(name) {
+  stopRec(name);
   const p = Live.PLAYERS[name];
   if (!p) return;
   destroyPlayer(p);
@@ -1057,6 +1225,11 @@ async function refreshLiveCams() {
   try {
     const d = await jget(API + "/streams");
     Live.CAMS = Object.keys(d);
+    for (const n of Live.CAMS) {
+      const url = (d[n]?.producers?.[0]?.url) || "";
+      const q = new URL(url, location.href).searchParams;
+      Live.META[n] = { model: q.get("model") || "", channel: q.get("channel") || "" };
+    }
     renderChips(); renderGrid();
   } catch (e) {}
 }

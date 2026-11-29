@@ -2,11 +2,12 @@
 # 补丁内容：
 #   1. PR #2575：登录后持续排空 CS2 命令队列，修复「pop buffer is full」卡顿
 #   2. CW501D 双镜头：每镜头独立 MISS 连接、各发单路命令（flags 位通道解析 + channel=2 映射修复）
+#   3. 云台控制：/api/xiaomi/command 下发 MISS 0x112 方向指令，面板方向盘按住连续转动
 name: go2rtc (xiaomi)
-description: Patched go2rtc for Xiaomi cameras - pop buffer fix + CW501D dual-lens per-lens connection
+description: Patched go2rtc for Xiaomi cameras - pop buffer fix + CW501D dual-lens + PTZ control
 url: https://github.com/fxlapi/go2rtc-xiaomi
 arch: [ amd64 ]
-version: 1.9.15-p49
+version: 1.9.15-p50
 slug: go2rtc_xiaomi
 init: false
 startup: system

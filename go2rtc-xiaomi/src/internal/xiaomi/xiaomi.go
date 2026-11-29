@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -151,6 +152,7 @@ func Init() {
 	streams.HandleFunc("xiaomi", dialCamera)
 
 	api.HandleFunc("api/xiaomi", apiXiaomi)
+	api.HandleFunc("api/xiaomi/command", apiCommand)
 }
 
 var log zerolog.Logger
@@ -546,6 +548,53 @@ func apiXiaomi(w http.ResponseWriter, r *http.Request) {
 	case "POST":
 		apiAuth(w, r)
 	}
+}
+
+type commandSender interface {
+	SendCommand(cmd uint32, payload []byte) ([]byte, error)
+}
+
+// apiCommand sends a raw MISS command to a playing Xiaomi stream, e.g. PTZ:
+// POST /api/xiaomi/command?src=camera1&cmd=0x112&data={"operation":1}
+func apiCommand(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		http.Error(w, "", http.StatusMethodNotAllowed)
+		return
+	}
+
+	query := r.URL.Query()
+	stream := streams.Get(query.Get("src"))
+	if stream == nil {
+		http.Error(w, "stream not found", http.StatusNotFound)
+		return
+	}
+
+	cmd, err := strconv.ParseUint(query.Get("cmd"), 0, 32)
+	if err != nil {
+		http.Error(w, "wrong cmd", http.StatusBadRequest)
+		return
+	}
+
+	for _, conn := range stream.Conns() {
+		sender, ok := conn.(commandSender)
+		if !ok {
+			continue
+		}
+
+		reply, err := sender.SendCommand(uint32(cmd), []byte(query.Get("data")))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		api.ResponseJSON(w, map[string]string{
+			"reply": string(reply),
+			"hex":   hex.EncodeToString(reply),
+		})
+		return
+	}
+
+	http.Error(w, "no Xiaomi camera is playing on this stream", http.StatusConflict)
 }
 
 func apiDeviceList(w http.ResponseWriter, r *http.Request) {

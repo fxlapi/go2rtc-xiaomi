@@ -620,6 +620,11 @@ func (p *Producer) Stop() error {
 	return err
 }
 
+// SendCommand sends a raw MISS command to the camera while the stream is playing (e.g. PTZ).
+func (p *Producer) SendCommand(cmd uint32, payload []byte) ([]byte, error) {
+	return p.mux.client.SendCommand(cmd, payload, 2*time.Second)
+}
+
 func (p *Producer) closeDone() {
 	p.doneOnce.Do(func() {
 		close(p.done)

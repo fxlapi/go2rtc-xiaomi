@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/bits"
 	"net"
 	"net/url"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/tutk"
@@ -74,7 +76,14 @@ func NewClient(rawURL string) (*Client, error) {
 		return nil, err
 	}
 
-	return &Client{Conn: conn, key: key, model: model}, nil
+	client := &Client{
+		Conn:     conn,
+		key:      key,
+		model:    model,
+		replies: make(chan []byte, 10),
+	}
+	go client.readReplies()
+	return client, nil
 }
 
 type Client struct {
@@ -82,6 +91,11 @@ type Client struct {
 	key        []byte
 	model      string
 	debugCount int
+
+	replies    chan []byte
+	sendMu     sync.Mutex
+	listeners  map[chan []byte]struct{}
+	listenersMu sync.Mutex
 }
 
 const (
@@ -122,18 +136,84 @@ func login(conn Conn, clientPublic, sign string) error {
 		return fmt.Errorf("miss: auth: %s", data)
 	}
 
-	// Cameras keep sending command replies and notifications while streaming.
-	// Consume them after authentication so the bounded command queue cannot fill
-	// and stop the shared command/media reader (including CS2 over TCP).
-	go func() {
-		for {
-			if _, _, err := conn.ReadCommand(); err != nil {
-				return
+	return nil
+}
+
+// SendCommand sends a MISS command (like cmdMotorReq) and waits a moment for the camera reply.
+// Replies must always be read: the command channel has a small buffer and the connection
+// is closed when it is full.
+func (c *Client) SendCommand(cmd uint32, payload []byte, wait time.Duration) ([]byte, error) {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+
+	// Drop replies to previous commands that arrived after their timeout
+	for len(c.replies) > 0 {
+		<-c.replies
+	}
+
+	data := binary.BigEndian.AppendUint32(nil, cmd)
+	data = append(data, payload...)
+	if err := c.WriteCommand(data); err != nil {
+		return nil, err
+	}
+
+	select {
+	case reply := <-c.replies:
+		return reply, nil
+	case <-time.After(wait):
+		return nil, nil
+	}
+}
+
+// Replies exposes the messages read from the command channel.
+func (c *Client) Replies() <-chan []byte {
+	return c.replies
+}
+
+// Subscribe follows every message the camera sends, for as long as the returned function is not called.
+func (c *Client) Subscribe() (<-chan []byte, func()) {
+	messages := make(chan []byte, 10)
+
+	c.listenersMu.Lock()
+	if c.listeners == nil {
+		c.listeners = map[chan []byte]struct{}{}
+	}
+	c.listeners[messages] = struct{}{}
+	c.listenersMu.Unlock()
+
+	return messages, func() {
+		c.listenersMu.Lock()
+		delete(c.listeners, messages)
+		c.listenersMu.Unlock()
+	}
+}
+
+func (c *Client) readReplies() {
+	for {
+		cmd, data, err := c.Conn.ReadCommand()
+		if err != nil {
+			return
+		}
+		if (cmd == cmdEncoded || bits.ReverseBytes32(cmd) == cmdEncoded) && len(data) > 8 {
+			if decoded, err := crypto.Decode(data, c.key); err == nil {
+				data = decoded
 			}
 		}
-	}()
 
-	return nil
+		c.listenersMu.Lock()
+		for messages := range c.listeners {
+			select {
+			case messages <- data:
+			default:
+			}
+		}
+		c.listenersMu.Unlock()
+
+		select {
+		case c.replies <- data:
+		default:
+		}
+	}
 }
 
 func (c *Client) Version() string {
