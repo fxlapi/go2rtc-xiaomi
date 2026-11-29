@@ -4,6 +4,7 @@
 package miio
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/md5"
@@ -41,7 +42,8 @@ func (c *Client) Call(method string, params any) (map[string]any, error) {
 	defer conn.Close()
 
 	// 1. hello handshake to obtain device id and base stamp.
-	hello := make([]byte, 32)
+	// These camera daemons only answer a hello whose trailing bytes are 0xff.
+	hello := bytes.Repeat([]byte{0xff}, 32)
 	hello[0], hello[1] = 0x21, 0x31
 	binary.BigEndian.PutUint16(hello[2:4], 32)
 	if err = conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
