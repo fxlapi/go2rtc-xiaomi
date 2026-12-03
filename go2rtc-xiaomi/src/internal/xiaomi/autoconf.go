@@ -278,6 +278,12 @@ func syncAccount(user, region string) error {
 		}
 	}
 
+	// 先修复历史遗留的「一个流名塞了多台设备」：这种写法只会当备用源，
+	// 拆成每台设备一路，才都能单独观看。
+	if err = splitMixedStreams(); err != nil {
+		log.Warn().Err(err).Msg("[xiaomi] 整理多设备流失败")
+	}
+
 	sources := streams.GetAllSources()
 
 	updates := map[string][]string{}        // 已有流：新的来源列表
@@ -524,4 +530,120 @@ func sourceChannel(src string) string {
 		return ch
 	}
 	return "0"
+}
+
+// splitMixedStreams 把「一个流名包含多台不同 did」的条目拆开：
+// 第一台设备沿用原名，其余设备各建一路 miXXXX。双摄的两个 channel 属于
+// 同一台设备，不会被拆散。
+func splitMixedStreams() error {
+	updates, created := planMixedSplit(streams.GetAllSources())
+	if len(created) == 0 {
+		return nil
+	}
+
+	merged := map[string][]string{}
+	for name, list := range updates {
+		merged[name] = list
+	}
+	for name, list := range created {
+		merged[name] = list
+	}
+
+	err := app.EditConfig(func(text string) (string, error) {
+		return cfgSetStreams(text, merged, nil)
+	})
+	if err != nil {
+		return err
+	}
+
+	for name, list := range updates {
+		if len(list) == 0 {
+			streams.Delete(name)
+			continue
+		}
+		if _, err := streams.New(name, list...); err != nil {
+			log.Warn().Err(err).Msgf("[xiaomi] 重建流 %s 失败", name)
+		}
+	}
+	for name, list := range created {
+		if _, err := streams.New(name, list...); err != nil {
+			log.Warn().Err(err).Msgf("[xiaomi] 拆分流 %s 失败", name)
+			continue
+		}
+		autoMu.Lock()
+		autoStreams[name] = true
+		autoMu.Unlock()
+		log.Info().Msgf("[xiaomi] 一个流名混有多台设备，已拆出 %s", name)
+	}
+	if len(created) > 0 {
+		persistAutoStreams()
+	}
+	return nil
+}
+
+// planMixedSplit 是拆分的纯逻辑部分：返回需要改写的流和需要新建的流。
+func planMixedSplit(sources map[string][]string) (updates, created map[string][]string) {
+	updates = map[string][]string{}
+	created = map[string][]string{}
+
+	used := map[string]bool{}
+	for name := range sources {
+		used[name] = true
+	}
+
+	for name, list := range sources {
+		dids := map[string]bool{}
+		for _, src := range list {
+			if did := sourceDid(src); did != "" {
+				dids[did] = true
+			}
+		}
+		if len(dids) <= 1 {
+			continue
+		}
+
+		keepDid := sourceDid(list[0])
+		keep := []string{}
+		others := map[string][]string{}
+
+		for _, src := range list {
+			did := sourceDid(src)
+			switch {
+			case did == "" || did == keepDid:
+				keep = append(keep, src)
+			default:
+				others[did] = append(others[did], src)
+			}
+		}
+		if len(others) == 0 {
+			continue
+		}
+		updates[name] = keep
+
+		for did, urls := range others {
+			nn := uniqueNameInSet("mi"+didTail(did), used)
+			used[nn] = true
+			created[nn] = urls
+		}
+	}
+	return updates, created
+}
+
+func uniqueNameInSet(base string, used map[string]bool) string {
+	if !used[base] {
+		return base
+	}
+	for i := 2; ; i++ {
+		name := fmt.Sprintf("%s-%d", base, i)
+		if !used[name] {
+			return name
+		}
+	}
+}
+
+func didTail(did string) string {
+	if len(did) >= 4 {
+		return did[len(did)-4:]
+	}
+	return did
 }

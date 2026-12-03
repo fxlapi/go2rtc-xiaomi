@@ -69,3 +69,34 @@ func TestRetargetURLKeepsParams(t *testing.T) {
 		t.Fatalf("host = %q", sourceHost(out))
 	}
 }
+
+func TestPlanMixedSplit(t *testing.T) {
+	sources := map[string][]string{
+		"zhuwo": {"xiaomi://u:cn@1.1.1.1?did=79932011&model=f",
+			"xiaomi://u:cn@1.1.1.2?did=1146882505&model=d"},
+		"houyuan2": {
+			"xiaomi://u:cn@1.1.1.3?did=1170944432&model=c&channel=1",
+			"xiaomi://u:cn@1.1.1.4?did=1109995048&model=d",
+			"xiaomi://u:cn@1.1.1.5?did=1145039298&model=d",
+		},
+		"houyuan1": {"xiaomi://u:cn@1.1.1.3?did=1170944432&model=c&channel=0"},
+	}
+
+	updates, created := planMixedSplit(sources)
+
+	if len(updates["zhuwo"]) != 1 {
+		t.Fatalf("zhuwo keep = %v", updates["zhuwo"])
+	}
+	if len(updates["houyuan2"]) != 1 {
+		t.Fatalf("houyuan2 keep = %v", updates["houyuan2"])
+	}
+	if _, ok := updates["houyuan1"]; ok {
+		t.Fatalf("双摄同 did 被误拆: %v", updates)
+	}
+	if len(created) != 3 {
+		t.Fatalf("created = %v", created)
+	}
+	if _, ok := created["mi2505"]; !ok {
+		t.Fatalf("missing mi2505: %v", created)
+	}
+}
