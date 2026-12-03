@@ -757,8 +757,30 @@ func planDedupe(view map[string][]string, isAuto map[string]bool) dedupePlan {
 	}
 	sort.Strings(names)
 
+	// 「正确名字-数字」形态的条目一律当作副本来让位，哪怕它没在自动流
+	// 登记里（早前改名 bug 会留下这种孤儿条目）。
+	suffix := map[string]bool{}
+	for _, name := range names {
+		for _, src := range view[name] {
+			did := sourceDid(src)
+			if did == "" {
+				continue
+			}
+			for _, other := range names {
+				if other == name || !isAutoSuffixOf(name, other) {
+					continue
+				}
+				for _, s2 := range view[other] {
+					if sourceDid(s2) == did {
+						suffix[name] = true
+					}
+				}
+			}
+		}
+	}
+
 	rank := func(name string) int {
-		if isAuto[name] {
+		if suffix[name] || isAuto[name] {
 			return 1
 		}
 		return 0
@@ -799,6 +821,12 @@ func planDedupe(view map[string][]string, isAuto map[string]bool) dedupePlan {
 			plan.deletes = append(plan.deletes, name)
 			continue
 		}
+		// 早期改名 bug 留下的「原名字-2」条目可能已经不在自动流登记里，
+		// 但只要是「正确名字 + -数字」的形态，也一并清掉。
+		if len(keep) == 0 && isAutoSuffixOf(name, ownerOfName(view, name)) {
+			plan.deletes = append(plan.deletes, name)
+			continue
+		}
 		if len(keep) > 0 {
 			plan.updates[name] = keep
 		}
@@ -820,4 +848,48 @@ func sanitizeStreamName(name string) string {
 		name = string([]rune(name)[:30])
 	}
 	return name
+}
+
+// isAutoSuffixOf 判断 name 是否是 base 加「-数字」的自动改名式后缀。
+func isAutoSuffixOf(name, base string) bool {
+	if base == "" || name == base {
+		return false
+	}
+	if !strings.HasPrefix(name, base+"-") {
+		return false
+	}
+	tail := name[len(base)+1:]
+	if tail == "" {
+		return false
+	}
+	for _, r := range tail {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// ownerOfName 找出 view 里与 name 同设备、且名字更短的那个流（通常是正名）。
+func ownerOfName(view map[string][]string, name string) string {
+	var best string
+	for _, src := range view[name] {
+		did := sourceDid(src)
+		if did == "" {
+			continue
+		}
+		for other, list := range view {
+			if other == name || len(other) >= len(name) {
+				continue
+			}
+			for _, s2 := range list {
+				if sourceDid(s2) == did {
+					if best == "" || len(other) < len(best) {
+						best = other
+					}
+				}
+			}
+		}
+	}
+	return best
 }

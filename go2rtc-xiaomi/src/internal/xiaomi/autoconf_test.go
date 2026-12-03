@@ -179,3 +179,14 @@ func TestCfgSetChineseKeyUpdateDelete(t *testing.T) {
 		t.Fatalf("无关中文键被破坏:\n%s", out)
 	}
 }
+
+func TestDedupeRemovesUnregisteredSuffix(t *testing.T) {
+	view := map[string][]string{
+		"厨房":   {"xiaomi://u:cn@1.1.1.1?did=76403852&model=x"},
+		"厨房-2": {"xiaomi://u:cn@1.1.1.1?did=76403852&model=x"},
+	}
+	plan := planDedupe(view, map[string]bool{"厨房": true})
+	if len(plan.deletes) != 1 || plan.deletes[0] != "厨房-2" {
+		t.Fatalf("没有清掉未登记的 -2 条目: %v", plan.deletes)
+	}
+}
