@@ -280,9 +280,10 @@ func syncAccount(user, region string) error {
 
 	sources := streams.GetAllSources()
 
-	updates := map[string][]string{}  // 已有流：新的来源列表
-	runtimePatch := map[string]string{} // 单来源流：运行中可热换地址
-	newStreams := map[string]string{}   // 需要新建的自动流
+	updates := map[string][]string{}        // 已有流：新的来源列表
+	runtimePatch := map[string]string{}     // 单来源流：运行中可热换地址
+	runtimeRebuild := map[string][]string{} // 多来源流：重建 stream 对象
+	newStreams := map[string]string{}       // 需要新建的自动流
 	deletes := []string{}
 	matched := map[string]bool{}
 
@@ -311,6 +312,8 @@ func syncAccount(user, region string) error {
 			updates[name] = updated
 			if len(list) == 1 {
 				runtimePatch[name] = newURL
+			} else {
+				runtimeRebuild[name] = updated
 			}
 			continue
 		}
@@ -352,6 +355,13 @@ func syncAccount(user, region string) error {
 		for name, list := range updates {
 			merged[name] = list
 		}
+		for name, list := range runtimeRebuild {
+			if _, err := streams.New(name, list...); err != nil {
+				log.Warn().Err(err).Msgf("[xiaomi] 重建流 %s 失败", name)
+			} else {
+				log.Info().Msgf("[xiaomi] %s 已按新地址重建（%d 路来源）", name, len(list))
+			}
+		}
 		for name, rawURL := range newStreams {
 			merged[name] = []string{rawURL}
 		}
@@ -369,6 +379,13 @@ func syncAccount(user, region string) error {
 				log.Warn().Err(err).Msgf("[xiaomi] 更新流 %s 地址失败", name)
 			} else {
 				log.Info().Msgf("[xiaomi] %s 的地址已更新为 %s", name, rawURL)
+			}
+		}
+		for name, list := range runtimeRebuild {
+			if _, err := streams.New(name, list...); err != nil {
+				log.Warn().Err(err).Msgf("[xiaomi] 重建流 %s 失败", name)
+			} else {
+				log.Info().Msgf("[xiaomi] %s 已按新地址重建（%d 路来源）", name, len(list))
 			}
 		}
 		for name, rawURL := range newStreams {

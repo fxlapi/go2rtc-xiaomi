@@ -178,7 +178,7 @@ func splitLines(text string) []string {
 func validateYAML(text string) (string, error) {
 	var probe map[string]any
 	if err := yaml.Unmarshal([]byte(text), &probe); err != nil {
-			return "", fmt.Errorf("编辑配置后不是合法 YAML：%w", err)
+		return "", fmt.Errorf("编辑配置后不是合法 YAML：%w", err)
 	}
 	return text, nil
 }
