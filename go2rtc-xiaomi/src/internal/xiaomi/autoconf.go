@@ -216,6 +216,7 @@ func syncAllAccounts(reason string) {
 // autoEntry 是一台设备期望出现在配置里的一路流。
 type autoEntry struct {
 	did      string
+	name     string // 米家里的设备名，作为流名首选
 	channel  string // 非双镜头统一为 "0"
 	model    string
 	ip       string
@@ -269,6 +270,7 @@ func syncAccount(user, region string) error {
 		for _, ch := range channels {
 			entries = append(entries, autoEntry{
 				did:      d.Did,
+				name:     sanitizeStreamName(d.Name),
 				channel:  ch,
 				model:    d.Model,
 				ip:       ip,
@@ -292,11 +294,32 @@ func syncAccount(user, region string) error {
 	newStreams := map[string]string{}       // 需要新建的自动流
 	deletes := []string{}
 	matched := map[string]bool{}
+	renamedFrom := map[string]string{} // 旧名 -> 新名（按设备名改名）
 
 	for _, e := range entries {
 		name, index, current := findStream(sources, e.did, e.channel)
 		if name != "" {
 			matched[name] = true
+
+			// 自动接入的流，名字跟米家里的设备名走；用户自己写的流不动。
+			if e.name != "" {
+				autoMu.Lock()
+				owned := autoStreams[name]
+				autoMu.Unlock()
+				if owned {
+					desired := uniqueStreamName(baseStreamName(e), sources)
+					if desired != name {
+						renamedFrom[name] = desired
+						deletes = append(deletes, name)
+						updates[desired] = sources[name]
+						sources[desired] = sources[name]
+						delete(sources, name)
+						matched[desired] = true
+						name = desired
+					}
+				}
+			}
+
 			if e.ip == "" || sourceHost(current) == e.ip {
 				continue
 			}
@@ -404,7 +427,23 @@ func syncAccount(user, region string) error {
 			autoMu.Unlock()
 			log.Info().Msgf("[xiaomi] 自动接入 %s（%s）", name, rawURL)
 		}
+		for old, nn := range renamedFrom {
+			if _, err := streams.New(nn, updates[nn]...); err != nil {
+				log.Warn().Err(err).Msgf("[xiaomi] 按设备名改名失败 %s -> %s", old, nn)
+				continue
+			}
+			streams.Delete(old)
+			autoMu.Lock()
+			delete(autoStreams, old)
+			autoStreams[nn] = true
+			autoMu.Unlock()
+			log.Info().Msgf("[xiaomi] 流名已按设备名改为 %s（原 %s）", nn, old)
+		}
+
 		for _, name := range deletes {
+			if _, ok := renamedFrom[name]; ok {
+				continue
+			}
 			streams.Delete(name)
 			autoMu.Lock()
 			delete(autoStreams, name)
@@ -412,7 +451,7 @@ func syncAccount(user, region string) error {
 			log.Info().Msgf("[xiaomi] 设备已不在账号中，移除自动流 %s", name)
 		}
 
-		if len(newStreams) > 0 || len(deletes) > 0 {
+		if len(newStreams) > 0 || len(deletes) > 0 || len(renamedFrom) > 0 {
 			persistAutoStreams()
 		}
 		log.Info().Msgf("[xiaomi] 同步完成：新增 %d 路，更新 IP %d 路，移除 %d 路",
@@ -453,6 +492,16 @@ func buildCameraURLIP(user, region, did, model, ip, channel string) string {
 }
 
 func baseStreamName(e autoEntry) string {
+	if e.name != "" {
+		if e.channel == "1" {
+			return e.name + "2"
+		}
+		if isDualLens(e.model) {
+			return e.name + "1"
+		}
+		return e.name
+	}
+
 	base := "mi"
 	if len(e.did) >= 4 {
 		base += e.did[len(e.did)-4:]
@@ -749,4 +798,20 @@ func planDedupe(view map[string][]string, isAuto map[string]bool) dedupePlan {
 		}
 	}
 	return plan
+}
+
+// sanitizeStreamName 去掉会破坏 URL/yaml 的字符，保留中文等正常名字。
+func sanitizeStreamName(name string) string {
+	name = strings.TrimSpace(name)
+	replacer := strings.NewReplacer("/", " ", "\\", " ", "?", " ", "#", " ", "&", " ", ":", " ")
+	name = replacer.Replace(name)
+	name = strings.Join(strings.Fields(name), " ")
+	// 「后院 双摄版」这种尾巴在双镜头上会变成「后院 双摄版1」，去掉更干净
+	for _, suffix := range []string{"双摄版", "双摄"} {
+		name = strings.TrimSpace(strings.TrimSuffix(name, suffix))
+	}
+	if len([]rune(name)) > 30 {
+		name = string([]rune(name)[:30])
+	}
+	return name
 }

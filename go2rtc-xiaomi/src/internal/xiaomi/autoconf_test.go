@@ -1,6 +1,7 @@
 package xiaomi
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -115,5 +116,40 @@ func TestPlanDedupe(t *testing.T) {
 	}
 	if _, ok := plan.updates["zhuwo"]; ok {
 		t.Fatalf("用户流被误删: %v", plan.updates)
+	}
+}
+
+func TestBaseStreamNameByDeviceName(t *testing.T) {
+	if got := baseStreamName(autoEntry{name: "电脑房间", did: "1144658198"}); got != "电脑房间" {
+		t.Fatalf("got %q", got)
+	}
+	dual := autoEntry{name: "后院", model: "isa.camera.cw501d", channel: "1"}
+	if got := baseStreamName(dual); got != "后院2" {
+		t.Fatalf("got %q", got)
+	}
+	if got := sanitizeStreamName("后院 双摄版"); got != "后院" {
+		t.Fatalf("got %q", got)
+	}
+	if got := sanitizeStreamName("a/b?c"); got != "a b c" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestCfgSetChineseWithSpace(t *testing.T) {
+	in := "streams:\n  old:\n  - xiaomi://u:cn@1.1.1.1?did=1\n"
+	out, err := cfgSetStreams(in, map[string][]string{
+		"电脑房间":    {"xiaomi://u:cn@1.1.1.1?did=1"},
+		"后院 双摄版1": {"xiaomi://u:cn@1.1.1.2?did=2"},
+	}, []string{"old"})
+	if err != nil {
+		t.Fatalf("err %v", err)
+	}
+	for _, want := range []string{"电脑房间:", "- xiaomi://u:cn@1.1.1.1?did=1", "后院 双摄版1"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "  old:") {
+		t.Fatalf("old 未删除:\n%s", out)
 	}
 }

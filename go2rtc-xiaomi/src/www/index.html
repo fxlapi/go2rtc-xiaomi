@@ -1186,11 +1186,11 @@ async function miAddStream(btn, box) {
   if (ch !== "") src += (src.includes("?") ? "&" : "?") + "channel=" + ch;
   /* 一键添加默认选最高清晰度（hd；各机型协议值在服务端归一） */
   src += (src.includes("?") ? "&" : "?") + "subtype=hd";
-  const suggest = "cam" + (did ? did.slice(-4) : String(Date.now()).slice(-4));
-  /* 行内输入英文流名：配置里只写英文，中文名仅作显示 */
+  /* 流名默认直接用米家里的设备名，中文也可以用 */
+  const suggest = (cloudName || "").trim() || ("cam" + (did ? did.slice(-4) : String(Date.now()).slice(-4)));
   const wrap = document.createElement("span");
   wrap.style.cssText = "display:flex;gap:6px;align-items:center";
-  wrap.innerHTML = `<input style="width:150px;padding:5px 8px;font-size:12.5px" placeholder="英文流名，如 ${esc(suggest)}" spellcheck="false">`;
+  wrap.innerHTML = `<input style="width:150px;padding:5px 8px;font-size:12.5px" value="${esc(suggest)}" placeholder="流名，默认用设备名" spellcheck="false">`;
   const inp = wrap.firstChild;
   const ok = document.createElement("button");
   ok.className = "btn"; ok.style.padding = "5px 12px"; ok.textContent = "确定";
@@ -1202,9 +1202,9 @@ async function miAddStream(btn, box) {
   no.onclick = () => wrap.replaceWith(btn);
   const submit = async () => {
     const name = inp.value.trim();
-    if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) {
+    if (!/^[^/\\?#&:\s][^/\\?#&:]*$/.test(name)) {
       inp.style.borderColor = "var(--err)";
-      toast("流名称需为英文：字母开头，可含数字、下划线、短横线", true);
+      toast("流名不能为空，也不能含 / ? # & : 等字符", true);
       return;
     }
     try {

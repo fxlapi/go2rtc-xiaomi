@@ -1,0 +1,4 @@
+api:
+  listen: 127.0.0.1:19684
+log:
+  level: info
