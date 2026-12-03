@@ -478,16 +478,22 @@ function saveSet(k, s) { try { localStorage.setItem(k, JSON.stringify([...s])); 
 function loadArr(k) { try { const v = JSON.parse(localStorage.getItem(k) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
 function saveArr(k, a) { try { localStorage.setItem(k, JSON.stringify(a)); } catch (e) {} }
 
+/* 勾选记录是按流名存的。流名改过（比如统一成设备名）以后，旧名字既不在
+ * 摄像头列表里，也不该继续占着画面格子，这里统一清掉。 */
+function pruneSelection() {
+  const camSet = new Set(Live.CAMS);
+  let changed = false;
+  for (const n of [...Live.SEL]) {
+    if (!camSet.has(n)) { Live.SEL.delete(n); stop(n); changed = true; }
+  }
+  const ord = Live.ORDER.filter((n) => camSet.has(n));
+  if (ord.length !== Live.ORDER.length) { Live.ORDER = ord; changed = true; }
+  if (changed) { saveSet(SEL_KEY, Live.SEL); saveArr(ORDER_KEY, Live.ORDER); }
+}
+
 pageInit.live = async () => {
   syncMiNames(false, false);
-  if (Live.CAMS.length) return;
-  try {
-    const d = await jget(API + "/streams");
-    Live.CAMS = Object.keys(d);
-    await refreshMeta(d);
-    renderChips(); renderGrid();
-    for (const n of Live.CAMS) if (Live.SEL.has(n)) play(n);
-  } catch (e) { toast("读取摄像头列表失败：" + e.message, true); }
+  await refreshLiveCams();
 };
 
 function renderChips() {
@@ -1251,8 +1257,10 @@ async function refreshLiveCams() {
   try {
     const d = await jget(API + "/streams");
     Live.CAMS = Object.keys(d);
+    pruneSelection();
     await refreshMeta(d);
     renderChips(); renderGrid();
+    for (const n of Live.CAMS) if (Live.SEL.has(n)) play(n);
   } catch (e) {}
 }
 
@@ -1303,7 +1311,7 @@ async function syncMiNames(verbose, fixDid) {
       fixed++;
     }
     localStorage.setItem("g2panel.sync.ts", String(Date.now()));
-    if ((renamed || fixed) && Live.CAMS.length) { renderChips(); renderGrid(); }
+    if ((renamed || fixed) && Live.CAMS.length) { await refreshLiveCams(); }
     if ((fixed || renamed) && $("#p-streams").classList.contains("on")) loadMiDevices();
     if (verbose) toast(renamed || fixed ? `已同步米家：${renamed} 路名称、${fixed} 路设备号` : "名称已是最新，无需同步");
   } catch (e) {
