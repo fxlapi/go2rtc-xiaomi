@@ -282,7 +282,15 @@ func syncAccount(user, region string) error {
 
 	// 先修复历史遗留的「一个流名塞了多台设备」：这种写法只会当备用源，
 	// 拆成每台设备一路，才都能单独观看。
-	if err = splitMixedStreams(); err != nil {
+	nameByDid := map[string]string{}
+	for did, d := range devices {
+		if d != nil {
+			if n := sanitizeStreamName(d.Name); n != "" {
+				nameByDid[did] = n
+			}
+		}
+	}
+	if err = splitMixedStreams(nameByDid); err != nil {
 		log.Warn().Err(err).Msg("[xiaomi] 整理多设备流失败")
 	}
 
@@ -602,7 +610,7 @@ func sourceChannel(src string) string {
 // splitMixedStreams 把「一个流名包含多台不同 did」的条目拆开：
 // 第一台设备沿用原名，其余设备各建一路 miXXXX。双摄的两个 channel 属于
 // 同一台设备，不会被拆散。
-func splitMixedStreams() error {
+func splitMixedStreams(nameByDid map[string]string) error {
 	sources := streams.GetAllSources()
 
 	autoMu.Lock()
@@ -612,7 +620,7 @@ func splitMixedStreams() error {
 	}
 	autoMu.Unlock()
 
-	updates, created := planMixedSplit(sources)
+	updates, created := planMixedSplit(sources, nameByDid)
 
 	view := map[string][]string{}
 	for name, list := range sources {
@@ -687,7 +695,7 @@ func splitMixedStreams() error {
 }
 
 // planMixedSplit 是拆分的纯逻辑部分：返回需要改写的流和需要新建的流。
-func planMixedSplit(sources map[string][]string) (updates, created map[string][]string) {
+func planMixedSplit(sources map[string][]string, nameByDid map[string]string) (updates, created map[string][]string) {
 	updates = map[string][]string{}
 	created = map[string][]string{}
 
@@ -726,7 +734,19 @@ func planMixedSplit(sources map[string][]string) (updates, created map[string][]
 		updates[name] = keep
 
 		for did, urls := range others {
-			nn := uniqueNameInSet("mi"+didTail(did), used)
+			base := ""
+			if nameByDid != nil {
+				base = nameByDid[did]
+			}
+			if base == "" {
+				base = "mi" + didTail(did)
+			} else if !isDualLens(sourceModel(urls[0])) || sourceChannel(urls[0]) == "0" {
+				// 单镜头或双摄镜头1：直接用设备名；双摄镜头2 追加 2
+			}
+			if base != "" && isDualLens(sourceModel(urls[0])) && sourceChannel(urls[0]) == "1" {
+				base += "2"
+			}
+			nn := uniqueNameInSet(base, used)
 			used[nn] = true
 			created[nn] = urls
 		}
@@ -914,4 +934,12 @@ func sourceKey(src string) string {
 		return ""
 	}
 	return did + ":" + sourceChannel(src)
+}
+
+func sourceModel(src string) string {
+	u, err := url.Parse(src)
+	if err != nil {
+		return ""
+	}
+	return u.Query().Get("model")
 }

@@ -83,7 +83,7 @@ func TestPlanMixedSplit(t *testing.T) {
 		"houyuan1": {"xiaomi://u:cn@1.1.1.3?did=1170944432&model=c&channel=0"},
 	}
 
-	updates, created := planMixedSplit(sources)
+	updates, created := planMixedSplit(sources, nil)
 
 	if len(updates["zhuwo"]) != 1 {
 		t.Fatalf("zhuwo keep = %v", updates["zhuwo"])
@@ -99,6 +99,12 @@ func TestPlanMixedSplit(t *testing.T) {
 	}
 	if _, ok := created["mi2505"]; !ok {
 		t.Fatalf("missing mi2505: %v", created)
+	}
+
+	// 有设备名时优先用设备名，而不是 miXXXX
+	_, created2 := planMixedSplit(sources, map[string]string{"1146882505": "云台版浙江"})
+	if _, ok := created2["云台版浙江"]; !ok {
+		t.Fatalf("设备名没用上: %v", created2)
 	}
 }
 

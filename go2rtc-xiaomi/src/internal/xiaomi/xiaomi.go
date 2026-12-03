@@ -156,6 +156,7 @@ func Init() {
 	api.HandleFunc("api/xiaomi", apiXiaomi)
 	api.HandleFunc("api/xiaomi/command", apiCommand)
 	api.HandleFunc("api/xiaomi/sync", apiSync)
+	api.HandleFunc("api/xiaomi/stream", apiStream)
 
 	// 账号自动接管：登录后自动接入所有摄像头，并周期校正 IP。
 	InitAuto()
@@ -901,4 +902,89 @@ func GetBaseURL(region string) string {
 		return "https://" + region + ".api.io.mi.com/app"
 	}
 	return "https://api.io.mi.com/app"
+}
+
+// apiStream 面板的流增删改。go2rtc 自带的 /api/streams 会用 yaml.Patch 重写
+// 配置，容易把相邻条目缩进弄坏，这里统一走行级编辑器。
+// POST /api/xiaomi/stream?action=set&name=&src=
+// POST /api/xiaomi/stream?action=delete&name=
+// POST /api/xiaomi/stream?action=rename&old=&name=
+func apiStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		http.Error(w, "", http.StatusMethodNotAllowed)
+		return
+	}
+	q := r.URL.Query()
+	action, name := q.Get("action"), q.Get("name")
+	if name == "" {
+		http.Error(w, "name required", http.StatusBadRequest)
+		return
+	}
+
+	var (
+		updates map[string][]string
+		deletes []string
+	)
+	switch action {
+	case "set":
+		src := q.Get("src")
+		if src == "" {
+			http.Error(w, "src required", http.StatusBadRequest)
+			return
+		}
+		updates = map[string][]string{name: {src}}
+	case "delete":
+		deletes = []string{name}
+	case "rename":
+		old := q.Get("old")
+		if old == "" {
+			http.Error(w, "old required", http.StatusBadRequest)
+			return
+		}
+		list := streams.GetAllSources()[old]
+		if len(list) == 0 {
+			http.Error(w, "stream not found", http.StatusNotFound)
+			return
+		}
+		updates = map[string][]string{name: list}
+		deletes = []string{old}
+	default:
+		http.Error(w, "bad action", http.StatusBadRequest)
+		return
+	}
+
+	if err := app.EditConfig(func(text string) (string, error) {
+		return cfgSetStreams(text, updates, deletes)
+	}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	switch action {
+	case "set":
+		if _, err := streams.New(name, q.Get("src")); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	case "delete":
+		streams.Delete(name)
+		autoMu.Lock()
+		delete(autoStreams, name)
+		autoMu.Unlock()
+	case "rename":
+		old := q.Get("old")
+		if _, err := streams.New(name, updates[name]...); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		streams.Delete(old)
+		autoMu.Lock()
+		if autoStreams[old] {
+			delete(autoStreams, old)
+			autoStreams[name] = true
+		}
+		autoMu.Unlock()
+	}
+
+	api.ResponseJSON(w, map[string]bool{"ok": true})
 }

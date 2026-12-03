@@ -492,7 +492,7 @@ function pruneSelection() {
 }
 
 pageInit.live = async () => {
-  syncMiNames(false, false);
+  syncMiNames(false);
   await refreshLiveCams();
 };
 
@@ -1221,7 +1221,7 @@ async function miAddStream(btn, box) {
         return;
       }
       ok.disabled = true;
-      await api(`${API}/streams?name=${encodeURIComponent(name)}&src=${encodeURIComponent(src)}`, { method: "PUT" });
+      await api(`${API}/xiaomi/stream?action=set&name=${encodeURIComponent(name)}&src=${encodeURIComponent(src)}`, { method: "POST" });
       CFG_CACHE = null;
       saveName(name, ch === "" ? (cloudName || "") : `${cloudName || ""} 镜头${Number(ch) + 1}`);
       toast("已添加 " + camName(name));
@@ -1244,7 +1244,7 @@ async function miDelStream(btn) {
   if (!name) return;
   if (!confirm(`确定删除「${camName(name)}」吗？会从配置文件中移除。`)) return;
   try {
-    await api(API + "/streams?src=" + encodeURIComponent(name), { method: "DELETE" });
+    await api(API + "/xiaomi/stream?action=delete&name=" + encodeURIComponent(name), { method: "POST" });
     CFG_CACHE = null;
     toast("已删除 " + camName(name));
     Live.SEL.delete(name); saveSet(SEL_KEY, Live.SEL); stop(name);
@@ -1269,7 +1269,7 @@ async function refreshLiveCams() {
  * 名称同步为米家名（存浏览器本地，仅用于显示）；
  * 补齐/更正流配置中的设备号，让「已添加」判断准确。 */
 let miSyncBusy = false;
-async function syncMiNames(verbose, fixDid) {
+async function syncMiNames(verbose) {
   if (miSyncBusy) return;
   miSyncBusy = true;
   try {
@@ -1279,41 +1279,32 @@ async function syncMiNames(verbose, fixDid) {
     }
     const ids = await jget(API + "/xiaomi");
     if (!ids.length) return;
-    const byIp = {};
+    /* 按设备号匹配：IP 会变、云端的 IP 也可能串台，did 才可靠 */
+    const byDid = {};
     for (const id of ids) {
       const d = await jget(API + "/xiaomi?id=" + encodeURIComponent(id) + "&region=cn");
       for (const s of (d.sources || [])) {
-        const ip = ((s.info || "").match(/ip:\s*([\d.]+)/) || [])[1];
         const did = (s.url.match(/did=(\d+)/) || [])[1];
-        if (ip && did && !byIp[ip]) byIp[ip] = { did, name: s.name, model: (s.url.match(/model=([^&]+)/) || [])[1] || "" };
+        if (did && !byDid[did]) byDid[did] = { name: s.name, model: (s.url.match(/model=([^&]+)/) || [])[1] || "" };
       }
     }
     const cfg = await configStreams();
-    let renamed = 0, fixed = 0;
+    let renamed = 0;
     for (const [name, st] of Object.entries(cfg)) {
       const url = st.urls[0] || "";
       if (!url) continue;
-      const ip = (url.match(/@([\d.]+)/) || [])[1];
-      const hit = ip && byIp[ip];
+      const m = url.match(/did=(\d+)/);
+      const hit = m && byDid[m[1]];
       if (!hit) continue;
-      /* 双摄设备的两路流按通道追加镜头区分名 */
+      /* 双摄的两路流按通道区分镜头名 */
       const sch = (url.match(/[?&]channel=(\d+)/) || [])[1];
       const wantName = (/cw501d/i.test(hit.model || ""))
         ? `${hit.name} 镜头${Number(sch || "0") + 1}` : hit.name;
       if (camName(name) !== wantName) { saveName(name, wantName); renamed++; }
-      if (!fixDid) continue;
-      const m = url.match(/did=(\d+)/);
-      if (m && m[1] === hit.did) continue;
-      const nu = m
-        ? url.replace(/did=\d+/, "did=" + hit.did)
-        : url + (url.includes("?") ? "&" : "?") + "did=" + hit.did;
-      await api(`${API}/streams?name=${encodeURIComponent(name)}&src=${encodeURIComponent(nu)}`, { method: "PUT" });
-      fixed++;
     }
     localStorage.setItem("g2panel.sync.ts", String(Date.now()));
-    if ((renamed || fixed) && Live.CAMS.length) { await refreshLiveCams(); }
-    if ((fixed || renamed) && $("#p-streams").classList.contains("on")) loadMiDevices();
-    if (verbose) toast(renamed || fixed ? `已同步米家：${renamed} 路名称、${fixed} 路设备号` : "名称已是最新，无需同步");
+    if (renamed && Live.CAMS.length) { renderChips(); renderGrid(); }
+    if (verbose) toast(renamed ? `已同步米家名称：${renamed} 路` : "名称已是最新，无需同步");
   } catch (e) {
     if (verbose) toast("同步失败：" + e.message, true);
   } finally {
@@ -1321,7 +1312,7 @@ async function syncMiNames(verbose, fixDid) {
   }
 }
 
-pageInit.streams = () => { syncMiNames(true, true); loadMiDevices(); };
+pageInit.streams = () => { syncMiNames(true); loadMiDevices(); };
 $("#refreshStreams").onclick = () => loadMiDevices();
 $("#syncMi").onclick = async () => {
   try {
@@ -1345,7 +1336,8 @@ $("#fSave").onclick = async () => {
   const src = $("#fSrc").value.trim();
   if (!name || !src) { toast("名称和来源都要填", true); return; }
   try {
-    await api(`${API}/streams?name=${encodeURIComponent(name)}&src=${encodeURIComponent(src)}`, { method: "PUT" });
+    await api(`${API}/xiaomi/stream?action=set&name=${encodeURIComponent(name)}&src=${encodeURIComponent(src)}`, { method: "POST" });
+    CFG_CACHE = null;
     toast("已保存 " + camName(name));
     $("#fReset").click();
   } catch (e) { toast("保存失败：" + e.message, true); }
