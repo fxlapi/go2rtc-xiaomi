@@ -465,6 +465,11 @@ func syncAccount(user, region string) error {
 			len(newStreams), len(updates), len(deletes))
 	}
 
+	// 登记表有变化但没有其它改动时也要落盘（否则重启后登记表又是空的）。
+	if needPersist {
+		persistAutoStreams()
+	}
+
 	return nil
 }
 
