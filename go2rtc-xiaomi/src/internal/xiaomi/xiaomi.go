@@ -154,6 +154,10 @@ func Init() {
 
 	api.HandleFunc("api/xiaomi", apiXiaomi)
 	api.HandleFunc("api/xiaomi/command", apiCommand)
+	api.HandleFunc("api/xiaomi/sync", apiSync)
+
+	// 账号自动接管：登录后自动接入所有摄像头，并周期校正 IP。
+	InitAuto()
 }
 
 var log zerolog.Logger
@@ -861,7 +865,26 @@ func apiAuth(w http.ResponseWriter, r *http.Request) {
 
 	if err = app.PatchConfig([]string{"xiaomi", userID}, stored); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
+
+	// 登录成功后立刻把账号下所有摄像头接进配置，用户无需再逐个「添加」。
+	TriggerAutoSync("登录")
+}
+
+// apiSync 手动触发一次账号同步（POST），也用于查询同步状态（GET）。
+func apiSync(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		autoMu.Lock()
+		running := autoRunning
+		enabled := autoCfg.enabled
+		autoMu.Unlock()
+		api.ResponseJSON(w, map[string]any{"enabled": enabled, "running": running})
+		return
+	}
+
+	TriggerAutoSync("手动")
+	api.ResponseJSON(w, map[string]bool{"ok": true})
 }
 
 const AppXiaomiHome = "xiaomiio"

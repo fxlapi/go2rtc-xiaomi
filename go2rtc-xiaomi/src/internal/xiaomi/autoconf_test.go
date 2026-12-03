@@ -1,0 +1,71 @@
+package xiaomi
+
+import (
+	"testing"
+)
+
+func TestSourceChannelDefault(t *testing.T) {
+	if got := sourceChannel("xiaomi://u:cn@1.2.3.4?did=1&model=x"); got != "0" {
+		t.Fatalf("channel default = %q", got)
+	}
+	if got := sourceChannel("xiaomi://u:cn@1.2.3.4?did=1&model=x&channel=1"); got != "1" {
+		t.Fatalf("channel = %q", got)
+	}
+}
+
+func TestFindStreamByDidAndChannel(t *testing.T) {
+	sources := map[string][]string{
+		"a": {"xiaomi://u:cn@1.1.1.1?did=111&model=m"},
+		"b": {"xiaomi://u:cn@1.1.1.2?did=222&model=isa.camera.cw501d&channel=0",
+			"xiaomi://u:cn@1.1.1.2?did=222&model=isa.camera.cw501d&channel=1"},
+	}
+
+	name, idx, src := findStream(sources, "111", "0")
+	if name != "a" || idx != 0 {
+		t.Fatalf("single: %q %d %q", name, idx, src)
+	}
+
+	name, idx, _ = findStream(sources, "222", "1")
+	if name != "b" || idx != 1 {
+		t.Fatalf("dual channel1: %q %d", name, idx)
+	}
+
+	if name, _, _ := findStream(sources, "333", "0"); name != "" {
+		t.Fatalf("unknown did matched %q", name)
+	}
+}
+
+func TestBuildCameraURL(t *testing.T) {
+	got := buildCameraURLIP("u", "cn", "1144527959", "isa.camera.cw501d", "10.0.0.9", "1")
+	want := "xiaomi://u:cn@10.0.0.9?did=1144527959&model=isa.camera.cw501d&channel=1"
+	if got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+
+	if got := buildCameraURLIP("u", "cn", "79932011", "chuangmi.camera.ipc009", "10.0.0.8", "0"); got !=
+		"xiaomi://u:cn@10.0.0.8?did=79932011&model=chuangmi.camera.ipc009" {
+		t.Fatalf("single got %q", got)
+	}
+}
+
+func TestUniqueStreamName(t *testing.T) {
+	existing := map[string][]string{"mi7959": {"x"}, "mi7959-2": {"y"}}
+	if got := uniqueStreamName("mi7959", existing); got != "mi7959-3" {
+		t.Fatalf("got %q", got)
+	}
+	if got := uniqueStreamName("mi8888", existing); got != "mi8888" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestRetargetURLKeepsParams(t *testing.T) {
+	in := "xiaomi://4589157:cn@192.168.168.104?did=76403852&model=chuangmi.camera.ipc013&subtype=3"
+	out := retargetURL(in, "192.168.168.200")
+	want := "xiaomi://4589157:cn@192.168.168.200?did=76403852&model=chuangmi.camera.ipc013&subtype=3"
+	if out != want {
+		t.Fatalf("got %q want %q", out, want)
+	}
+	if sourceHost(out) != "192.168.168.200" {
+		t.Fatalf("host = %q", sourceHost(out))
+	}
+}

@@ -40,6 +40,27 @@ func PatchConfig(path []string, value any) error {
 	return os.WriteFile(ConfigPath, b, 0644)
 }
 
+// EditConfig 以文本方式改写配置文件，用于 go2rtc 特有的紧凑列表写法
+// （streams 的 "- url" 与名字同缩进），yaml.Patch 无法安全表达这种风格。
+// 回调返回新内容；只有回调成功才落盘。
+func EditConfig(fn func(text string) (string, error)) error {
+	if ConfigPath == "" {
+		return errors.New("config file disabled")
+	}
+
+	configMu.Lock()
+	defer configMu.Unlock()
+
+	b, _ := os.ReadFile(ConfigPath)
+
+	text, err := fn(string(b))
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(ConfigPath, []byte(text), 0644)
+}
+
 type flagConfig []string
 
 func (c *flagConfig) String() string {

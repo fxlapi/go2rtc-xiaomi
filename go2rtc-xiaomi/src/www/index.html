@@ -174,10 +174,11 @@ textarea.yaml{width:100%;height:calc(100vh - 240px);resize:vertical;font:13px/1.
       </div>
       <div class="devhead">
         <span>摄像头列表</span>
+        <button class="mini" id="syncMi">立即同步</button>
         <button class="mini" id="refreshStreams">刷新列表</button>
       </div>
       <div id="miDevices"></div>
-      <div class="hint">登录一次即可，账号凭证保存在本机配置里，之后打开会自动列出摄像头，点「添加」即可接入。</div>
+      <div class="hint">登录后会自动接入账号下所有摄像头（含双摄的两个镜头），摄像头 IP 变化时配置会自动更新，一般无需手动添加；删除设备请到米家 APP 操作。</div>
     </div>
     <div class="form">
       <h3 id="formTitle">添加流</h3>
@@ -1314,6 +1315,14 @@ async function syncMiNames(verbose, fixDid) {
 
 pageInit.streams = () => { syncMiNames(true, true); loadMiDevices(); };
 $("#refreshStreams").onclick = () => loadMiDevices();
+$("#syncMi").onclick = async () => {
+  try {
+    await api(API + "/xiaomi/sync", { method: "POST" });
+    toast("已触发同步，稍后自动刷新");
+    setTimeout(loadMiDevices, 1500);
+    setTimeout(refreshLiveCams, 3000);
+  } catch (e) { toast("同步失败：" + e.message, true); }
+};
 
 $("#fTpl").onchange = () => {
   const v = $("#fTpl").value;
