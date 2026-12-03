@@ -100,3 +100,20 @@ func TestPlanMixedSplit(t *testing.T) {
 		t.Fatalf("missing mi2505: %v", created)
 	}
 }
+
+func TestPlanDedupe(t *testing.T) {
+	view := map[string][]string{
+		"mi2505":   {"xiaomi://u:cn@1.1.1.1?did=1146882505&model=d"},
+		"mi2505-2": {"xiaomi://u:cn@1.1.1.1?did=1146882505&model=d"},
+		"zhuwo":    {"xiaomi://u:cn@1.1.1.2?did=79932011&model=f"},
+	}
+	auto := map[string]bool{"mi2505": true, "mi2505-2": true}
+
+	plan := planDedupe(view, auto)
+	if len(plan.deletes) != 1 || plan.deletes[0] != "mi2505-2" {
+		t.Fatalf("deletes = %v", plan.deletes)
+	}
+	if _, ok := plan.updates["zhuwo"]; ok {
+		t.Fatalf("用户流被误删: %v", plan.updates)
+	}
+}

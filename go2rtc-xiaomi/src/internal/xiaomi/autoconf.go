@@ -536,8 +536,41 @@ func sourceChannel(src string) string {
 // 第一台设备沿用原名，其余设备各建一路 miXXXX。双摄的两个 channel 属于
 // 同一台设备，不会被拆散。
 func splitMixedStreams() error {
-	updates, created := planMixedSplit(streams.GetAllSources())
-	if len(created) == 0 {
+	sources := streams.GetAllSources()
+
+	autoMu.Lock()
+	isAuto := map[string]bool{}
+	for name := range autoStreams {
+		isAuto[name] = true
+	}
+	autoMu.Unlock()
+
+	updates, created := planMixedSplit(sources)
+
+	view := map[string][]string{}
+	for name, list := range sources {
+		view[name] = list
+	}
+	for name, list := range updates {
+		view[name] = list
+	}
+	for name, list := range created {
+		view[name] = list
+	}
+
+	dupes := planDedupe(view, isAuto)
+	for name, list := range dupes.updates {
+		if _, ok := created[name]; ok {
+			created[name] = list
+		} else {
+			updates[name] = list
+		}
+	}
+	for _, name := range dupes.deletes {
+		delete(created, name)
+	}
+
+	if len(created) == 0 && len(updates) == 0 {
 		return nil
 	}
 
@@ -550,10 +583,15 @@ func splitMixedStreams() error {
 	}
 
 	err := app.EditConfig(func(text string) (string, error) {
-		return cfgSetStreams(text, merged, nil)
+		return cfgSetStreams(text, merged, dupes.deletes)
 	})
 	if err != nil {
 		return err
+	}
+
+	for _, name := range dupes.deletes {
+		streams.Delete(name)
+		log.Info().Msgf("[xiaomi] 同一设备重复出现在多个流，已移除多余的 %s", name)
 	}
 
 	for name, list := range updates {
@@ -646,4 +684,69 @@ func didTail(did string) string {
 		return did[len(did)-4:]
 	}
 	return did
+}
+
+type dedupePlan struct {
+	updates map[string][]string
+	deletes []string
+}
+
+// planDedupe 去掉同一台设备被配置到多个流名下的重复（只删自动创建的流，
+// 用户手写的一律保留并优先作为保留方）。
+func planDedupe(view map[string][]string, isAuto map[string]bool) dedupePlan {
+	owner := map[string]string{}
+
+	names := make([]string, 0, len(view))
+	for name := range view {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	rank := func(name string) int {
+		if isAuto[name] {
+			return 1
+		}
+		return 0
+	}
+
+	for _, name := range names {
+		for _, src := range view[name] {
+			did := sourceDid(src)
+			if did == "" {
+				continue
+			}
+			if cur, ok := owner[did]; ok {
+				if rank(name) < rank(cur) {
+					owner[did] = name
+				}
+				continue
+			}
+			owner[did] = name
+		}
+	}
+
+	plan := dedupePlan{updates: map[string][]string{}}
+	for _, name := range names {
+		var keep []string
+		changed := false
+		for _, src := range view[name] {
+			did := sourceDid(src)
+			if did != "" && owner[did] != name {
+				changed = true
+				continue
+			}
+			keep = append(keep, src)
+		}
+		if !changed {
+			continue
+		}
+		if len(keep) == 0 && isAuto[name] {
+			plan.deletes = append(plan.deletes, name)
+			continue
+		}
+		if len(keep) > 0 {
+			plan.updates[name] = keep
+		}
+	}
+	return plan
 }
