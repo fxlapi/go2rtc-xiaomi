@@ -153,3 +153,12 @@ func TestCfgSetChineseWithSpace(t *testing.T) {
 		t.Fatalf("old 未删除:\n%s", out)
 	}
 }
+
+func TestRenameIgnoresSelf(t *testing.T) {
+	sources := map[string][]string{
+		"云台版浙江": {"xiaomi://u:cn@1.1.1.1?did=1"},
+	}
+	if got := uniqueStreamNameExcept("云台版浙江", sources, "云台版浙江"); got != "云台版浙江" {
+		t.Fatalf("改名时自己的名字被当成占用: %q", got)
+	}
+}

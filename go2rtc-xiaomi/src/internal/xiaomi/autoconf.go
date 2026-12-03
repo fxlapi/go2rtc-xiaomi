@@ -307,7 +307,7 @@ func syncAccount(user, region string) error {
 				owned := autoStreams[name]
 				autoMu.Unlock()
 				if owned {
-					desired := uniqueStreamName(baseStreamName(e), sources)
+					desired := uniqueStreamNameExcept(baseStreamName(e), sources, name)
 					if desired != name {
 						renamedFrom[name] = desired
 						deletes = append(deletes, name)
@@ -515,12 +515,18 @@ func baseStreamName(e autoEntry) string {
 }
 
 func uniqueStreamName(base string, existing map[string][]string) string {
-	if _, ok := existing[base]; !ok {
+	return uniqueStreamNameExcept(base, existing, "")
+}
+
+// uniqueStreamNameExcept 生成唯一流名时忽略 except（通常是被改名的老名字，
+// 它即将被删除，不能算占用）。
+func uniqueStreamNameExcept(base string, existing map[string][]string, except string) string {
+	if _, ok := existing[base]; !ok || base == except {
 		return base
 	}
 	for i := 2; ; i++ {
 		name := fmt.Sprintf("%s-%d", base, i)
-		if _, ok := existing[name]; !ok {
+		if _, ok := existing[name]; !ok || name == except {
 			return name
 		}
 	}
