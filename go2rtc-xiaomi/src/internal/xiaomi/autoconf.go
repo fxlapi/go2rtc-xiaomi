@@ -294,6 +294,7 @@ func syncAccount(user, region string) error {
 	newStreams := map[string]string{}       // 需要新建的自动流
 	deletes := []string{}
 	matched := map[string]bool{}
+	needPersist := false
 	renamedFrom := map[string]string{} // 旧名 -> 新名（按设备名改名）
 
 	for _, e := range entries {
@@ -305,6 +306,12 @@ func syncAccount(user, region string) error {
 			if e.name != "" {
 				autoMu.Lock()
 				owned := autoStreams[name]
+				if !owned && name == baseStreamName(e) {
+					// 名字已经是设备名：视为自动接管（重装/清空登记后也能恢复登记）
+					autoStreams[name] = true
+					owned = true
+					needPersist = true
+				}
 				autoMu.Unlock()
 				if owned {
 					desired := uniqueStreamNameExcept(baseStreamName(e), sources, name)
@@ -451,7 +458,7 @@ func syncAccount(user, region string) error {
 			log.Info().Msgf("[xiaomi] 设备已不在账号中，移除自动流 %s", name)
 		}
 
-		if len(newStreams) > 0 || len(deletes) > 0 || len(renamedFrom) > 0 {
+		if len(newStreams) > 0 || len(deletes) > 0 || len(renamedFrom) > 0 || needPersist {
 			persistAutoStreams()
 		}
 		log.Info().Msgf("[xiaomi] 同步完成：新增 %d 路，更新 IP %d 路，移除 %d 路",

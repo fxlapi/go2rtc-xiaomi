@@ -27,6 +27,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/xiaomi/miio"
 	"github.com/AlexxIT/go2rtc/pkg/xiaomi/miss"
 	"github.com/rs/zerolog"
+	"sort"
 )
 
 // tokenEncPrefix marks an encrypted Mi Home pass token stored in the config.
@@ -878,8 +879,13 @@ func apiSync(w http.ResponseWriter, r *http.Request) {
 		autoMu.Lock()
 		running := autoRunning
 		enabled := autoCfg.enabled
+		names := make([]string, 0, len(autoStreams))
+		for name := range autoStreams {
+			names = append(names, name)
+		}
 		autoMu.Unlock()
-		api.ResponseJSON(w, map[string]any{"enabled": enabled, "running": running})
+		sort.Strings(names)
+		api.ResponseJSON(w, map[string]any{"enabled": enabled, "running": running, "auto": names})
 		return
 	}
 
