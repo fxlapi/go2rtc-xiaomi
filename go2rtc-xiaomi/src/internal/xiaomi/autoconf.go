@@ -570,7 +570,7 @@ func splitMixedStreams() error {
 		delete(created, name)
 	}
 
-	if len(created) == 0 && len(updates) == 0 {
+	if len(created) == 0 && len(updates) == 0 && len(dupes.deletes) == 0 {
 		return nil
 	}
 
