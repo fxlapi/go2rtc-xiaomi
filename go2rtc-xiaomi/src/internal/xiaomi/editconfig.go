@@ -17,7 +17,7 @@ import (
 
 var (
 	reTopKey    = regexp.MustCompile(`^([A-Za-z_][\w.-]*):`)
-	reStreamKey = regexp.MustCompile(`^  ([A-Za-z_][\w.-]*):`)
+	reStreamKey = regexp.MustCompile(`^  ([^ \t:#][^:\n]*?):(?:[ \t]*#.*)?$`)
 )
 
 // cfgSetStreams 更新/新增/删除 streams 段条目。

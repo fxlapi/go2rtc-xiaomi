@@ -162,3 +162,20 @@ func TestRenameIgnoresSelf(t *testing.T) {
 		t.Fatalf("改名时自己的名字被当成占用: %q", got)
 	}
 }
+
+func TestCfgSetChineseKeyUpdateDelete(t *testing.T) {
+	in := "streams:\n  电脑房间:\n  - xiaomi://u:cn@1.1.1.1?did=1\n  厨房-2:\n  - xiaomi://u:cn@1.1.1.2?did=2\n  主卧:\n  - xiaomi://u:cn@1.1.1.3?did=3\nwebrtc:\n  ice_lite: true\n"
+	out, err := cfgSetStreams(in, map[string][]string{"电脑房间": {"xiaomi://u:cn@9.9.9.9?did=1"}}, []string{"厨房-2"})
+	if err != nil {
+		t.Fatalf("err %v", err)
+	}
+	if strings.Contains(out, "厨房-2") {
+		t.Fatalf("中文键没删掉:\n%s", out)
+	}
+	if !strings.Contains(out, "9.9.9.9") {
+		t.Fatalf("中文键没更新:\n%s", out)
+	}
+	if !strings.Contains(out, "  主卧:") {
+		t.Fatalf("无关中文键被破坏:\n%s", out)
+	}
+}
