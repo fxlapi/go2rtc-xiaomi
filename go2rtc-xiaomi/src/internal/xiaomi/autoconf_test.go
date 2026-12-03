@@ -190,3 +190,14 @@ func TestDedupeRemovesUnregisteredSuffix(t *testing.T) {
 		t.Fatalf("没有清掉未登记的 -2 条目: %v", plan.deletes)
 	}
 }
+
+func TestDedupeKeepsDualLensChannels(t *testing.T) {
+	view := map[string][]string{
+		"后院1": {"xiaomi://u:cn@1.1.1.1?did=1170944432&model=isa.camera.cw501d&channel=0"},
+		"后院2": {"xiaomi://u:cn@1.1.1.1?did=1170944432&model=isa.camera.cw501d&channel=1"},
+	}
+	plan := planDedupe(view, map[string]bool{"后院1": true, "后院2": true})
+	if len(plan.deletes) != 0 || len(plan.updates) != 0 {
+		t.Fatalf("双摄两路被误判重复: deletes=%v updates=%v", plan.deletes, plan.updates)
+	}
+}

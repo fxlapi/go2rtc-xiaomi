@@ -774,7 +774,7 @@ func planDedupe(view map[string][]string, isAuto map[string]bool) dedupePlan {
 	suffix := map[string]bool{}
 	for _, name := range names {
 		for _, src := range view[name] {
-			did := sourceDid(src)
+			did := sourceKey(src)
 			if did == "" {
 				continue
 			}
@@ -783,7 +783,7 @@ func planDedupe(view map[string][]string, isAuto map[string]bool) dedupePlan {
 					continue
 				}
 				for _, s2 := range view[other] {
-					if sourceDid(s2) == did {
+					if sourceKey(s2) == did {
 						suffix[name] = true
 					}
 				}
@@ -800,7 +800,7 @@ func planDedupe(view map[string][]string, isAuto map[string]bool) dedupePlan {
 
 	for _, name := range names {
 		for _, src := range view[name] {
-			did := sourceDid(src)
+			did := sourceKey(src)
 			if did == "" {
 				continue
 			}
@@ -819,7 +819,7 @@ func planDedupe(view map[string][]string, isAuto map[string]bool) dedupePlan {
 		var keep []string
 		changed := false
 		for _, src := range view[name] {
-			did := sourceDid(src)
+			did := sourceKey(src)
 			if did != "" && owner[did] != name {
 				changed = true
 				continue
@@ -886,7 +886,7 @@ func isAutoSuffixOf(name, base string) bool {
 func ownerOfName(view map[string][]string, name string) string {
 	var best string
 	for _, src := range view[name] {
-		did := sourceDid(src)
+		did := sourceKey(src)
 		if did == "" {
 			continue
 		}
@@ -895,7 +895,7 @@ func ownerOfName(view map[string][]string, name string) string {
 				continue
 			}
 			for _, s2 := range list {
-				if sourceDid(s2) == did {
+				if sourceKey(s2) == did {
 					if best == "" || len(other) < len(best) {
 						best = other
 					}
@@ -904,4 +904,14 @@ func ownerOfName(view map[string][]string, name string) string {
 		}
 	}
 	return best
+}
+
+// sourceKey 用「设备号+镜头通道」做去重键：双摄的两个镜头是同一台设备，
+// 但仍是两路独立的流，不能互相判重。
+func sourceKey(src string) string {
+	did := sourceDid(src)
+	if did == "" {
+		return ""
+	}
+	return did + ":" + sourceChannel(src)
 }
